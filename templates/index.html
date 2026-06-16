@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BigQuery Release Pulse - Live Updates Dashboard</title>
+  <meta name="description" content="Stay updated with the latest Google BigQuery release notes. Track features, bug fixes, changes, deprecations, and share updates on X (Twitter).">
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+  <!-- Header Section -->
+  <header class="header-wrapper">
+    <div class="brand-section">
+      <div class="brand-title-group">
+        <h1 id="main-title">
+          <svg class="logo-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+          </svg>
+          BigQuery Release Pulse
+        </h1>
+        <p>Real-time analytics and tracking for Google BigQuery updates</p>
+      </div>
+      <div class="brand-actions">
+        <div class="status-badge" id="status-badge-container">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">Connecting...</span>
+        </div>
+        <button id="refresh-btn" class="btn-refresh" aria-label="Refresh release notes">
+          <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+          </svg>
+          Sync Feed
+        </button>
+      </div>
+    </div>
+
+    <!-- Stats Panel -->
+    <div class="stats-grid" id="stats-container">
+      <div class="stat-card all-updates">
+        <div class="stat-val" id="stat-total">0</div>
+        <div class="stat-label">Total Updates</div>
+      </div>
+      <div class="stat-card features">
+        <div class="stat-val" id="stat-features">0</div>
+        <div class="stat-label">Features</div>
+      </div>
+      <div class="stat-card issues">
+        <div class="stat-val" id="stat-issues">0</div>
+        <div class="stat-label">Issues</div>
+      </div>
+      <div class="stat-card changes">
+        <div class="stat-val" id="stat-changes">0</div>
+        <div class="stat-label">Changes</div>
+      </div>
+    </div>
+
+    <!-- Controls Panel (Search & Filter) -->
+    <div class="controls-panel" id="controls-section">
+      <div class="search-box">
+        <svg class="search-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+        </svg>
+        <input type="text" id="search-input" placeholder="Search by feature, keyword, date or type..." aria-label="Search release notes">
+      </div>
+      <div class="filter-chips-wrapper">
+        <span class="filter-label">Filter by type:</span>
+        <button class="chip active" data-filter="all" id="filter-all">All</button>
+        <button class="chip" data-filter="feature" id="filter-feature">Features</button>
+        <button class="chip" data-filter="issue" id="filter-issue">Issues</button>
+        <button class="chip" data-filter="change" id="filter-change">Changes</button>
+        <button class="chip" data-filter="deprecated" id="filter-deprecated">Deprecated</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Timeline Container -->
+  <main class="main-container">
+    <div class="timeline" id="timeline-container">
+      <!-- Skeleton Loaders initially, replaced by JavaScript content -->
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer>
+    <p>Last checked: <span id="last-updated-text">Never</span></p>
+    <p style="margin-top: 8px;">Feed Source: <a href="https://docs.cloud.google.com/feeds/bigquery-release-notes.xml" target="_blank" rel="noopener noreferrer">Google Cloud Feed</a></p>
+  </footer>
+
+  <!-- JavaScript logic -->
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
