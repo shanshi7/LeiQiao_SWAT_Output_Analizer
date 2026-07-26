@@ -49,3 +49,7 @@ instance/
 .webassets-cache
 .env
 .flaskenv
+
+# SWAT extracted data files
+hru_*_data.csv
+*.csv

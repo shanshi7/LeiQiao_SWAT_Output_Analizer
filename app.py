@@ -1,170 +1,171 @@
 import os
-import re
-import html
-import urllib.request
-import xml.etree.ElementTree as ET
-from datetime import datetime
+import glob
 from flask import Flask, jsonify, render_template, request
+from data_provider import HRUDataProvider
+from extract_hru import extract_hru_data
 
 app = Flask(__name__)
+providers = {}
+WORKSPACE_DIR = "C:/Users/chaij/Downloads/antigravity/agy-cli-projects"
+CURRENT_SWAT_DIR = "C:/renumbered_daymet_irrigation"
 
-# Cache variables
-cached_notes = None
-last_fetched = None
-CACHE_DURATION_SEC = 3600  # Cache for 1 hour
+def get_available_hru_ids():
+    """Scans current SWAT directory for files matching hru_*_data.csv and extracts HRU IDs."""
+    pattern = os.path.join(CURRENT_SWAT_DIR, "hru_*_data.csv")
+    files = glob.glob(pattern)
+    hru_ids = []
+    for f in files:
+        basename = os.path.basename(f)
+        # Extract XXXXX from hru_XXXXX_data.csv
+        parts = basename.split("_")
+        if len(parts) >= 2:
+            hru_ids.append(parts[1])
+    return sorted(list(set(hru_ids)))
 
-def clean_html(html_str):
-    """Convert HTML snippet to plain text for tweets."""
-    if not html_str:
-        return ""
-    # Replace list items with bullet characters and space
-    text = re.sub(r'<li>', '• ', html_str)
-    # Replace common structural tags with newlines
-    text = re.sub(r'</?(p|h3|ul|li|div|br)>', '\n', text)
-    # Remove all other HTML tags
-    text = re.sub(r'<[^>]+>', '', text)
-    # Replace multiple spaces/newlines with single ones
-    text = re.sub(r'[ \t]+', ' ', text)
-    text = re.sub(r'\n\s*\n', '\n\n', text)
-    # Unescape HTML entities
-    text = html.unescape(text)
-    return text.strip()
-
-def parse_content_html(content_html, date_str, default_link):
-    """Split the HTML content by h3 tags (which Google uses for update types) 
-    and yield separate updates."""
-    if not content_html:
-        return []
-        
-    pattern = re.compile(r'<h3[^>]*>(.*?)</h3>', re.IGNORECASE)
-    parts = pattern.split(content_html)
-    
-    # If no <h3> tag is found, parts will have length 1
-    if len(parts) == 1:
-        text_content = parts[0].strip()
-        if text_content:
-            return [{
-                'date': date_str,
-                'type': 'General',
-                'content': text_content,
-                'link': default_link,
-                'raw_text': clean_html(text_content)
-            }]
-        return []
-    
-    updates = []
-    # If there is text before the first <h3>
-    first_part = parts[0].strip()
-    if first_part:
-        updates.append({
-            'date': date_str,
-            'type': 'General',
-            'content': first_part,
-            'link': default_link,
-            'raw_text': clean_html(first_part)
-        })
-        
-    # Process paired elements (type, content)
-    for i in range(1, len(parts), 2):
-        update_type = parts[i].strip()
-        update_content = parts[i+1].strip() if i+1 < len(parts) else ""
-        
-        # Build clean text for tweeting
-        clean_text = clean_html(update_content)
-        
-        # Create a unique ID for each update card to make it easy to select/reference
-        unique_id = f"{date_str.replace(' ', '_').replace(',', '')}_{update_type}_{i}"
-        
-        updates.append({
-            'id': unique_id,
-            'date': date_str,
-            'type': update_type,
-            'content': update_content,
-            'link': default_link,
-            'raw_text': clean_text
-        })
-    return updates
-
-def fetch_and_parse_feed():
-    """Fetch release notes from the Google Cloud feeds XML and parse them."""
-    global cached_notes, last_fetched
-    
-    feed_url = "https://docs.cloud.google.com/feeds/bigquery-release-notes.xml"
-    
-    # Check if cache is still valid
-    now = datetime.now()
-    if cached_notes is not None and last_fetched is not None:
-        elapsed = (now - last_fetched).total_seconds()
-        if elapsed < CACHE_DURATION_SEC:
-            return cached_notes, None
-            
-    try:
-        # Fetch RSS feed with a simple user-agent header
-        req = urllib.request.Request(
-            feed_url, 
-            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-        )
-        with urllib.request.urlopen(req, timeout=15) as response:
-            xml_data = response.read()
-            
-        # Parse XML (Atom format)
-        root = ET.fromstring(xml_data)
-        
-        # Atom feed namespace
-        ns = {'atom': 'http://www.w3.org/2005/Atom'}
-        
-        all_updates = []
-        
-        for entry in root.findall('atom:entry', ns):
-            title_el = entry.find('atom:title', ns)
-            date_str = title_el.text.strip() if title_el is not None else "Unknown Date"
-            
-            link_el = entry.find('atom:link[@rel="alternate"]', ns)
-            link = link_el.attrib['href'] if link_el is not None else "https://cloud.google.com/bigquery/docs/release-notes"
-            
-            content_el = entry.find('atom:content', ns)
-            if content_el is None or content_el.text is None:
-                continue
-                
-            entry_updates = parse_content_html(content_el.text, date_str, link)
-            all_updates.extend(entry_updates)
-            
-        # Update cache
-        cached_notes = all_updates
-        last_fetched = now
-        
-        return all_updates, None
-        
-    except Exception as e:
-        # If fetch fails but we have cached data, return cached data and the error as a warning
-        if cached_notes is not None:
-            return cached_notes, f"Failed to refresh feed: {str(e)}. Displaying cached release notes."
-        return [], str(e)
+def get_provider(hru_id):
+    """Retrieve or initialize HRUDataProvider for a specific HRU."""
+    global providers
+    if hru_id not in providers:
+        csv_path = os.path.join(CURRENT_SWAT_DIR, f"hru_{hru_id}_data.csv")
+        if os.path.exists(csv_path):
+            providers[hru_id] = HRUDataProvider(csv_path)
+        else:
+            raise FileNotFoundError(f"Data file for HRU {hru_id} not found.")
+    return providers[hru_id]
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    hru_ids = get_available_hru_ids()
+    
+    # If no files extracted yet, default to empty or trigger initial extraction
+    # In our case we already have 000010003 and 000010004
+    default_hru = "000010004" if "000010004" in hru_ids else (hru_ids[0] if hru_ids else None)
+    
+    metadata = {}
+    if default_hru:
+        try:
+            dp = get_provider(default_hru)
+            stats = dp.get_summary_stats()
+            metadata = stats.get("metadata", {})
+        except Exception:
+            pass
+            
+    return render_template('index.html', metadata=metadata)
 
-@app.route('/api/release-notes')
-def get_release_notes():
-    force_refresh = request.args.get('refresh', 'false').lower() == 'true'
-    global last_fetched
-    
-    if force_refresh:
-        # Reset last_fetched to force update
-        last_fetched = None
-        
-    notes, error = fetch_and_parse_feed()
-    
-    # Format the last fetched timestamp for UI
-    last_updated_str = last_fetched.strftime("%Y-%m-%d %H:%M:%S") if last_fetched else "Never"
-    
+@app.route('/api/available-hrus')
+def list_hrus():
     return jsonify({
-        'success': error is None or len(notes) > 0,
-        'notes': notes,
-        'error': error,
-        'last_updated': last_updated_str
+        "success": True,
+        "hru_ids": get_available_hru_ids()
     })
+
+@app.route('/api/stats')
+def get_stats():
+    hru_id = request.args.get('hru', '000010004')
+    try:
+        dp = get_provider(hru_id)
+        return jsonify(dp.get_summary_stats())
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 404
+
+@app.route('/api/data')
+def get_data():
+    hru_id = request.args.get('hru', '000010004')
+    scale = request.args.get('scale', 'monthly')
+    year = request.args.get('year', 'all')
+    
+    try:
+        dp = get_provider(hru_id)
+        
+        if scale == 'annual':
+            data = dp.get_annual_data()
+        elif scale == 'daily':
+            if year == 'all':
+                year = 1
+            data = dp.get_daily_data(year)
+        else: # monthly
+            data = dp.get_monthly_data(year)
+            
+        return jsonify({
+            "success": True,
+            "scale": scale,
+            "year": year,
+            "hru": hru_id,
+            "data": data
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 404
+
+@app.route('/api/folder', methods=['GET', 'POST'])
+def handle_folder():
+    global CURRENT_SWAT_DIR, providers
+    if request.method == 'POST':
+        data = request.get_json() or {}
+        folder = data.get('folder', '').strip()
+        if not folder:
+            return jsonify({"success": False, "error": "Folder path is required"}), 400
+        
+        folder = os.path.normpath(folder).replace('\\', '/')
+        
+        if not os.path.exists(folder):
+            return jsonify({"success": False, "error": f"Directory does not exist: {folder}"}), 400
+            
+        hru_file = os.path.join(folder, "output.hru")
+        if not os.path.exists(hru_file):
+            return jsonify({
+                "success": False, 
+                "error": f"Selected directory does not contain 'output.hru' file: {folder}"
+            }), 400
+            
+        CURRENT_SWAT_DIR = folder
+        providers.clear()
+        
+        return jsonify({
+            "success": True,
+            "folder": CURRENT_SWAT_DIR,
+            "hru_ids": get_available_hru_ids()
+        })
+    else:
+        return jsonify({
+            "success": True,
+            "folder": CURRENT_SWAT_DIR
+        })
+
+@app.route('/api/extract', methods=['POST'])
+def extract_new_hru():
+    data = request.get_json() or {}
+    hru_id = data.get('hru_id', '').strip()
+    
+    if not hru_id:
+        return jsonify({"success": False, "error": "HRU ID is required"}), 400
+        
+    swat_hru_file = os.path.join(CURRENT_SWAT_DIR, "output.hru")
+    if not os.path.exists(swat_hru_file):
+        return jsonify({"success": False, "error": f"SWAT output.hru file not found in {CURRENT_SWAT_DIR}."}), 500
+        
+    output_path = os.path.join(CURRENT_SWAT_DIR, f"hru_{hru_id}_data.csv")
+    
+    try:
+        # Extract the data synchronously (takes ~8 seconds)
+        extract_hru_data(swat_hru_file, output_path, hru_id)
+        
+        # Verify the file was created and has data
+        if os.path.exists(output_path) and os.path.getsize(output_path) > 100:
+            # Force reload/initialize the provider for this HRU
+            if hru_id in providers:
+                del providers[hru_id]
+            get_provider(hru_id)
+            
+            return jsonify({
+                "success": True,
+                "message": f"Successfully extracted data for HRU {hru_id}",
+                "hru_id": hru_id
+            })
+        else:
+            return jsonify({"success": False, "error": "Extraction failed. HRU ID may not exist in the SWAT outputs."}), 400
+            
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

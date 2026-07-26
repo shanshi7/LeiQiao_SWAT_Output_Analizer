@@ -1,98 +1,254 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BigQuery Release Pulse - Live Updates Dashboard</title>
-  <meta name="description" content="Stay updated with the latest Google BigQuery release notes. Track features, bug fixes, changes, deprecations, and share updates on X (Twitter).">
-  
-  <!-- CSS Stylesheets -->
+  <title>SWAT HRU Hydrologic Explorer</title>
+  <meta name="description"
+    content="SWAT Model HRU analysis dashboard. Interactive plots of precipitation, evapotranspiration, runoff, storage, and irrigation.">
+
+  <!-- CSS Stylesheet -->
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+  <!-- ApexCharts CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
+
 <body>
 
-  <!-- Header Section -->
+  <!-- Top Glass Header -->
   <header class="header-wrapper">
     <div class="brand-section">
       <div class="brand-title-group">
         <h1 id="main-title">
-          <svg class="logo-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+          <svg class="logo-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"
+            xmlns="http://www.w3.org/2000/svg">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M12 3v1.5M12 19.5V21M3.07 12H4.5m15 0H21M5.22 5.22l1.06 1.06m11.44 11.44l1.06 1.06M12 7.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9z">
+            </path>
           </svg>
-          BigQuery Release Pulse
+          SWAT Hydrologic Explorer
         </h1>
-        <p>Real-time analytics and tracking for Google BigQuery updates</p>
+        <p>Hydrologic Response Unit (HRU) Analysis Dashboard & Climatology Viewer</p>
       </div>
-      <div class="brand-actions">
-        <div class="status-badge" id="status-badge-container">
-          <span class="status-dot" id="status-dot"></span>
-          <span id="status-text">Connecting...</span>
+
+      <div class="hru-metadata-badge">
+        <div class="meta-item">
+          <span class="meta-label">GIS ID:</span>
+          <span class="meta-val" id="meta-gis-id">-</span>
         </div>
-        <button id="refresh-btn" class="btn-refresh" aria-label="Refresh release notes">
-          <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
-          </svg>
-          Sync Feed
-        </button>
+        <div class="meta-item">
+          <span class="meta-label">Landuse (LULC):</span>
+          <span class="meta-val" id="meta-lulc">-</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Subbasin:</span>
+          <span class="meta-val" id="meta-sub">-</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Area:</span>
+          <span class="meta-val" id="meta-area">-</span>
+        </div>
       </div>
     </div>
 
-    <!-- Stats Panel -->
+    <!-- Quick Stats Metric Rows -->
     <div class="stats-grid" id="stats-container">
-      <div class="stat-card all-updates">
-        <div class="stat-val" id="stat-total">0</div>
-        <div class="stat-label">Total Updates</div>
+      <div class="stat-card precip">
+        <div class="stat-val" id="stat-precip">0.0</div>
+        <div class="stat-unit">mm/yr</div>
+        <div class="stat-label">Avg Precipitation</div>
       </div>
-      <div class="stat-card features">
-        <div class="stat-val" id="stat-features">0</div>
-        <div class="stat-label">Features</div>
+      <div class="stat-card et">
+        <div class="stat-val" id="stat-et">0.0</div>
+        <div class="stat-unit">mm/yr</div>
+        <div class="stat-label">Avg Evapotranspiration</div>
       </div>
-      <div class="stat-card issues">
-        <div class="stat-val" id="stat-issues">0</div>
-        <div class="stat-label">Issues</div>
+      <div class="stat-card runoff">
+        <div class="stat-val" id="stat-runoff">0.0</div>
+        <div class="stat-unit">mm/yr</div>
+        <div class="stat-label">Avg Surface Runoff</div>
       </div>
-      <div class="stat-card changes">
-        <div class="stat-val" id="stat-changes">0</div>
-        <div class="stat-label">Changes</div>
+      <div class="stat-card recharge">
+        <div class="stat-val" id="stat-groundwater-flow">0.0</div>
+        <div class="stat-unit">mm/yr</div>
+        <div class="stat-label">Avg Groundwater Flow</div>
+      </div>
+      <div class="stat-card irrigation">
+        <div class="stat-val" id="stat-irr">0.0</div>
+        <div class="stat-unit">mm/yr</div>
+        <div class="stat-label">Avg Irrigation Applied</div>
+      </div>
+      <div class="stat-card soil-water">
+        <div class="stat-val" id="stat-sw">0.0</div>
+        <div class="stat-unit">mm</div>
+        <div class="stat-label">Mean Soil Water</div>
       </div>
     </div>
 
-    <!-- Controls Panel (Search & Filter) -->
     <div class="controls-panel" id="controls-section">
-      <div class="search-box">
-        <svg class="search-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-        </svg>
-        <input type="text" id="search-input" placeholder="Search by feature, keyword, date or type..." aria-label="Search release notes">
+      <div class="control-row">
+        <!-- SWAT Folder Selection -->
+        <div class="control-group" style="flex: 2;">
+          <label for="folder-path-input" class="filter-label">SWAT Output Folder:</label>
+          <div class="input-action-group" style="max-width: 450px;">
+            <input type="text" id="folder-path-input" placeholder="e.g. C:\renumbered_daymet" class="text-input-filter">
+            <button id="set-folder-btn" class="btn-action">Set</button>
+          </div>
+        </div>
+
+        <!-- HRU Selector -->
+        <div class="control-group" style="flex: 1;">
+          <label for="hru-select" class="filter-label">Select Active HRU:</label>
+          <select id="hru-select" class="dropdown-filter">
+            <!-- Dynamically populated -->
+          </select>
+        </div>
+
+        <!-- Extract New HRU -->
+        <div class="control-group" style="flex: 1.5;">
+          <label for="new-hru-input" class="filter-label">Extract New HRU (GIS ID):</label>
+          <div class="input-action-group">
+            <input type="text" id="new-hru-input" placeholder="e.g. 000010002" class="text-input-filter">
+            <button id="extract-hru-btn" class="btn-action">
+              <span id="btn-text">Extract</span>
+              <span class="mini-spinner" id="extraction-spinner" style="display: none;"></span>
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="filter-chips-wrapper">
-        <span class="filter-label">Filter by type:</span>
-        <button class="chip active" data-filter="all" id="filter-all">All</button>
-        <button class="chip" data-filter="feature" id="filter-feature">Features</button>
-        <button class="chip" data-filter="issue" id="filter-issue">Issues</button>
-        <button class="chip" data-filter="change" id="filter-change">Changes</button>
-        <button class="chip" data-filter="deprecated" id="filter-deprecated">Deprecated</button>
+
+      <div class="control-row"
+        style="border-top: 1px solid rgba(255, 255, 255, 0.04); padding-top: 14px; margin-top: 5px;">
+        <!-- Scale Selector -->
+        <div class="control-group">
+          <label for="scale-select" class="filter-label">Analysis Scale:</label>
+          <select id="scale-select" class="dropdown-filter">
+            <option value="monthly-climatology" selected>Monthly Climatology (Average Seasonal Cycle)</option>
+            <option value="monthly-sequential">Monthly Sequential (Continuous Timeline)</option>
+            <option value="annual">Annual Totals & Averages</option>
+            <option value="daily">Daily Resolution</option>
+          </select>
+        </div>
+
+        <!-- Year Selector -->
+        <div class="control-group" id="year-select-group" style="display: none;">
+          <label for="year-select" class="filter-label">Simulation Year:</label>
+          <select id="year-select" class="dropdown-filter">
+            <!-- Dynamically populated -->
+          </select>
+        </div>
+      </div>
+
+      <!-- Variable Checklist Selector -->
+      <div class="variable-selector-wrapper">
+        <span class="filter-label">Visible Variables:</span>
+        <div class="checkbox-grid">
+          <label class="checkbox-container feature-color">
+            <input type="checkbox" id="chk-precip" checked data-var="PRECIPmm">
+            <span class="checkmark"></span> Precipitation (PRECIP)
+          </label>
+          <label class="checkbox-container et-color">
+            <input type="checkbox" id="chk-et" checked data-var="ETmm">
+            <span class="checkmark"></span> Evapotranspiration (ET)
+          </label>
+          <label class="checkbox-container runoff-color">
+            <input type="checkbox" id="chk-runoff" checked data-var="SURQ_GENmm">
+            <span class="checkmark"></span> Surface Runoff (SURQ)
+          </label>
+          <label class="checkbox-container recharge-color">
+            <input type="checkbox" id="chk-recharge" checked data-var="GW_RCHGmm">
+            <span class="checkmark"></span> GW Recharge (GW_RCHG)
+          </label>
+          <label class="checkbox-container irrigation-color">
+            <input type="checkbox" id="chk-irr" checked data-var="IRRmm">
+            <span class="checkmark"></span> Irrigation (IRR)
+          </label>
+          <label class="checkbox-container latq-color">
+            <input type="checkbox" id="chk-latq" checked data-var="LATQGENmm">
+            <span class="checkmark"></span> Lateral Flow (LATQ)
+          </label>
+          <label class="checkbox-container wyld-color">
+            <input type="checkbox" id="chk-wyld" data-var="WYLDmm">
+            <span class="checkmark"></span> Water Yield (WYLD)
+          </label>
+          <label class="checkbox-container gwq-color">
+            <input type="checkbox" id="chk-gwq" checked data-var="GW_Qmm">
+            <span class="checkmark"></span> Shallow GW Discharge (GW_Q)
+          </label>
+          <label class="checkbox-container gwqd-color">
+            <input type="checkbox" id="chk-gwqd" data-var="GW_Q_Dmm">
+            <span class="checkmark"></span> Deep GW Discharge (GW_Q_D)
+          </label>
+          <label class="checkbox-container revap-color">
+            <input type="checkbox" id="chk-revap" data-var="REVAPmm">
+            <span class="checkmark"></span> Revaporation (REVAP)
+          </label>
+        </div>
       </div>
     </div>
   </header>
 
-  <!-- Main Timeline Container -->
+  <!-- Interactive Charts & Analytics -->
   <main class="main-container">
-    <div class="timeline" id="timeline-container">
-      <!-- Skeleton Loaders initially, replaced by JavaScript content -->
-      <div class="skeleton-card"></div>
-      <div class="skeleton-card"></div>
-      <div class="skeleton-card"></div>
+    <div class="dashboard-grid">
+      <!-- Card 1: Main Water Budget Chart -->
+      <div class="chart-card-large">
+        <h2 class="card-title">Hydrologic Fluxes & Water Budget</h2>
+        <div class="chart-container" id="main-budget-chart"></div>
+      </div>
+
+      <!-- Card 2: Soil Moisture & Groundwater Storage -->
+      <div class="chart-card-medium">
+        <h2 class="card-title">Aquifer & Soil Moisture Storage</h2>
+        <div class="chart-container" id="storage-chart"></div>
+      </div>
+
+      <!-- Card 3: Climatological Comparison of Key Fluxes -->
+      <div class="chart-card-medium">
+        <h2 class="card-title">Seasonal Climatology (Avg Year)</h2>
+        <div class="chart-container" id="climatology-chart"></div>
+      </div>
+    </div>
+
+    <!-- Data Table View -->
+    <div class="data-table-card">
+      <div class="table-header">
+        <h2 class="card-title">Parsed HRU Data Records</h2>
+        <button id="download-csv-btn" class="btn-download">
+          <svg class="btn-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"
+            xmlns="http://www.w3.org/2000/svg">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3">
+            </path>
+          </svg>
+          Export CSV
+        </button>
+      </div>
+      <div class="table-container">
+        <table id="data-table">
+          <thead>
+            <tr id="table-headers-row">
+              <!-- Dynamically populated -->
+            </tr>
+          </thead>
+          <tbody id="table-body">
+            <!-- Dynamically populated -->
+          </tbody>
+        </table>
+      </div>
     </div>
   </main>
 
   <!-- Footer -->
   <footer>
-    <p>Last checked: <span id="last-updated-text">Never</span></p>
-    <p style="margin-top: 8px;">Feed Source: <a href="https://docs.cloud.google.com/feeds/bigquery-release-notes.xml" target="_blank" rel="noopener noreferrer">Google Cloud Feed</a></p>
+    <p>SWAT Output Analysis Model &copy; 2026. Workspace: <a id="footer-workspace-link" href="#"
+        target="_blank"><span id="footer-workspace-text">-</span></a></p>
   </footer>
 
-  <!-- JavaScript logic -->
+  <!-- App JavaScript logic -->
   <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 </body>
+
 </html>
