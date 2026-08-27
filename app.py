@@ -167,5 +167,14 @@ def extract_new_hru():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+@app.route('/api/subbasins')
+def get_subbasins():
+    try:
+        from shape_reader import get_subbasins_geojson
+        geojson = get_subbasins_geojson(WORKSPACE_DIR, CURRENT_SWAT_DIR)
+        return jsonify(geojson)
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

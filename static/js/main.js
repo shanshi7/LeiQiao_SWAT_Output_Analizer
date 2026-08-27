@@ -6,6 +6,12 @@ let storageChart = null;
 let climatologyChart = null;
 let currentHRU = '000010004'; // active HRU ID
 
+// Leaflet Map globals
+let map = null;
+let geojsonLayer = null;
+let subbasinsGeoJSON = null;
+let detailsLocked = false;
+
 // DOM Elements
 const scaleSelect = document.getElementById('scale-select');
 const yearSelect = document.getElementById('year-select');
@@ -174,6 +180,11 @@ async function updateActiveFolder() {
 
       // Reload HRUs list
       await loadAvailableHRUs();
+      
+      // Reload map data if initialized
+      if (map) {
+        await loadMapData();
+      }
       
       // If we have some HRU IDs, select the first one, else reset
       if (result.hru_ids && result.hru_ids.length > 0) {
@@ -624,3 +635,307 @@ function showToast(message, type = 'success') {
     setTimeout(() => container.removeChild(toast), 300);
   }, 4000);
 }
+
+// ─── Navigation Tabs & Spatial Visualizer Map ─────────────────────────────────
+window.switchTab = function(tabId) {
+  // Update buttons active class
+  document.getElementById('tab-btn-hru').classList.toggle('active', tabId === 'hru');
+  document.getElementById('tab-btn-map').classList.toggle('active', tabId === 'map');
+  
+  // Toggle tab contents visibility
+  document.getElementById('tab-hru').classList.toggle('active', tabId === 'hru');
+  document.getElementById('tab-map').classList.toggle('active', tabId === 'map');
+  
+  // Initialize map on first visit, or invalidate size to redraw correctly
+  if (tabId === 'map') {
+    if (!map) {
+      initMap();
+    } else {
+      setTimeout(() => {
+        map.invalidateSize();
+      }, 100);
+    }
+  }
+};
+
+async function initMap() {
+  const mapContainer = document.getElementById('subbasin-map');
+  if (!mapContainer) return;
+  
+  // Initialize map focused on a default position
+  map = L.map('subbasin-map').setView([0, 0], 2);
+  
+  // Base tile layer matching OpenStreetMap standard
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  
+  // Load spatial data from backend
+  await loadMapData();
+  
+  // Setup listener for variable dropdown change
+  const varSelect = document.getElementById('map-var-select');
+  if (varSelect) {
+    varSelect.addEventListener('change', () => {
+      updateChoropleth();
+    });
+  }
+}
+
+async function loadMapData() {
+  const loadingOverlay = document.getElementById('map-loading');
+  if (loadingOverlay) loadingOverlay.style.display = 'flex';
+  
+  try {
+    const response = await fetch('/api/subbasins');
+    const geojson = await response.json();
+    
+    if (!geojson || !geojson.features || geojson.features.length === 0) {
+      showToast('No subbasin map features found', 'warning');
+      return;
+    }
+    
+    subbasinsGeoJSON = geojson;
+    
+    // Add dynamic DBF shapefile fields to dropdown
+    populateDynamicFields(geojson.features[0].properties);
+    
+    // Redraw map layers
+    updateChoropleth();
+    
+    // Fit map bounds to the loaded subbasin shapefile boundary
+    if (geojsonLayer) {
+      map.fitBounds(geojsonLayer.getBounds());
+    }
+  } catch (err) {
+    console.error('Error loading subbasin map data:', err);
+    showToast('Failed to load subbasin map: ' + err.message, 'error');
+  } finally {
+    if (loadingOverlay) loadingOverlay.style.display = 'none';
+  }
+}
+
+function populateDynamicFields(properties) {
+  const varSelect = document.getElementById('map-var-select');
+  if (!varSelect) return;
+  
+  const currentValue = varSelect.value;
+  const presets = ['SWAT_IRRmm', 'SWAT_PRECIPmm', 'SWAT_ETmm', 'SWAT_SURQ_GENmm', 'SWAT_WYLDmm'];
+  
+  // Remove existing dynamic options
+  const optionsToRemove = [];
+  for (let i = 0; i < varSelect.options.length; i++) {
+    const opt = varSelect.options[i];
+    if (!presets.includes(opt.value)) {
+      optionsToRemove.push(opt);
+    }
+  }
+  optionsToRemove.forEach(opt => {
+    varSelect.remove(opt.index);
+  });
+  
+  // Append new numeric fields from DBF
+  for (const [key, val] of Object.entries(properties)) {
+    const isNum = typeof val === 'number' || (typeof val === 'string' && val.trim() !== '' && !isNaN(val));
+    if (isNum && !key.startsWith('_') && !presets.includes(key)) {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.innerText = `${key} (DBF Attribute)`;
+      varSelect.appendChild(opt);
+    }
+  }
+  
+  // Restore value if available
+  if ([...varSelect.options].some(o => o.value === currentValue)) {
+    varSelect.value = currentValue;
+  }
+}
+
+function getColor(value, min, max) {
+  if (max === min) return '#8b5cf6'; // Violet glow fallback
+  
+  // Normalize value between 0 and 1
+  const t = Math.min(Math.max((value - min) / (max - min), 0), 1);
+  
+  // Multi-stop color interpolation (Deep Blue -> Sky Blue -> Green -> Yellow -> Orange -> Red)
+  const stops = [
+    { pos: 0.0, r: 30, g: 58, b: 138 },   // Deep Blue
+    { pos: 0.2, r: 14, g: 165, b: 233 },  // Sky Blue
+    { pos: 0.4, r: 16, g: 185, b: 129 },  // Green
+    { pos: 0.6, r: 250, g: 204, b: 21 },  // Yellow
+    { pos: 0.8, r: 249, g: 115, b: 22 },  // Orange
+    { pos: 1.0, r: 239, g: 68, b: 68 }    // Red
+  ];
+  
+  let start = stops[0];
+  let end = stops[stops.length - 1];
+  for (let i = 0; i < stops.length - 1; i++) {
+    if (t >= stops[i].pos && t <= stops[i+1].pos) {
+      start = stops[i];
+      end = stops[i+1];
+      break;
+    }
+  }
+  
+  const range = end.pos - start.pos;
+  const factor = range > 0 ? (t - start.pos) / range : 0;
+  
+  const r = Math.round(start.r + factor * (end.r - start.r));
+  const g = Math.round(start.g + factor * (end.g - start.g));
+  const b = Math.round(start.b + factor * (end.b - start.b));
+  
+  return `rgb(${r},${g},${b})`;
+}
+
+function updateChoropleth() {
+  if (!subbasinsGeoJSON) return;
+  
+  const varSelect = document.getElementById('map-var-select');
+  if (!varSelect) return;
+  const selectedVar = varSelect.value;
+  
+  // Extract values to compute min/max
+  const values = subbasinsGeoJSON.features.map(f => parseFloat(f.properties[selectedVar]) || 0);
+  const minVal = values.length > 0 ? Math.min(...values) : 0;
+  const maxVal = values.length > 0 ? Math.max(...values) : 100;
+  
+  // Update legend UI labels
+  const legendMin = document.getElementById('legend-min');
+  const legendMax = document.getElementById('legend-max');
+  if (legendMin && legendMax) {
+    legendMin.innerText = `Min: ${minVal.toFixed(1)}`;
+    legendMax.innerText = `Max: ${maxVal.toFixed(1)}`;
+  }
+  
+  if (geojsonLayer) {
+    map.removeLayer(geojsonLayer);
+  }
+  
+  geojsonLayer = L.geoJSON(subbasinsGeoJSON, {
+    style: (feature) => {
+      const val = parseFloat(feature.properties[selectedVar]) || 0;
+      return {
+        fillColor: getColor(val, minVal, maxVal),
+        weight: 1.5,
+        opacity: 1,
+        color: 'rgba(255, 255, 255, 0.25)',
+        fillOpacity: 0.65,
+        className: 'subbasin-polygon'
+      };
+    },
+    onEachFeature: (feature, layer) => {
+      layer.on({
+        mouseover: (e) => {
+          const poly = e.target;
+          poly.setStyle({
+            weight: 3,
+            color: 'rgba(255, 255, 255, 0.75)',
+            fillOpacity: 0.85
+          });
+          if (!L.Browser.ie && !L.Browser.opera && !L.Browser.edge) {
+            poly.bringToFront();
+          }
+          updateDetailsPanel(feature.properties, selectedVar);
+        },
+        mouseout: (e) => {
+          geojsonLayer.resetStyle(e.target);
+        },
+        click: (e) => {
+          map.fitBounds(e.target.getBounds());
+          updateDetailsPanel(feature.properties, selectedVar, true);
+        }
+      });
+    }
+  }).addTo(map);
+}
+
+function updateDetailsPanel(properties, activeVar, isLocked = false) {
+  if (isLocked) {
+    detailsLocked = true;
+  } else if (detailsLocked) {
+    return; // ignore hover when locked to a selected subbasin
+  }
+  
+  const container = document.getElementById('subbasin-details-content');
+  if (!container) return;
+  
+  const staticKeys = [];
+  const swatKeys = [];
+  
+  for (const key of Object.keys(properties)) {
+    if (key.startsWith('_')) continue;
+    if (key.startsWith('SWAT_')) {
+      swatKeys.push(key);
+    } else {
+      staticKeys.push(key);
+    }
+  }
+  
+  let html = '';
+  
+  const subIdField = properties._sub_id_field || 'Subbasin';
+  const subIdVal = properties._sub_id !== undefined ? properties._sub_id : properties[subIdField];
+  
+  html += `
+    <div class="detail-row" style="border-bottom: 2px solid var(--primary); padding-bottom: 8px; margin-bottom: 12px;">
+      <span class="detail-label" style="font-weight:700; color:#fff;">Subbasin ID</span>
+      <span class="detail-value" style="font-size:1.15rem; color:var(--primary); font-weight:800;">${subIdVal}</span>
+    </div>
+  `;
+  
+  if (swatKeys.length > 0) {
+    html += `<h4 class="panel-subtitle" style="font-size:0.9rem; margin-top:10px; border-left-color:var(--accent);">SWAT Simulation Averages</h4>`;
+    swatKeys.forEach(k => {
+      const cleanName = k.replace('SWAT_', '').replace('mm', ' [mm/yr]');
+      const val = parseFloat(properties[k]) || 0;
+      const isActive = k === activeVar;
+      const activeStyle = isActive ? 'style="color:var(--accent); font-weight:700;"' : '';
+      
+      html += `
+        <div class="detail-row" ${isActive ? 'style="background:rgba(14,165,233,0.1); border-radius:6px; padding: 4px 6px;"' : ''}>
+          <span class="detail-label" ${activeStyle}>${cleanName}</span>
+          <span class="detail-value swat-val" ${isActive ? 'style="color:#fff;"' : ''}>${val.toFixed(2)}</span>
+        </div>
+      `;
+    });
+  }
+  
+  if (staticKeys.length > 0) {
+    html += `<h4 class="panel-subtitle" style="font-size:0.9rem; margin-top:15px; border-left-color:var(--recharge-color);">Shapefile DBF Attributes</h4>`;
+    staticKeys.forEach(k => {
+      let val = properties[k];
+      if (typeof val === 'number' && !Number.isInteger(val)) {
+        val = val.toFixed(4);
+      }
+      const isActive = k === activeVar;
+      const activeStyle = isActive ? 'style="color:var(--recharge-color); font-weight:700;"' : '';
+      
+      html += `
+        <div class="detail-row" ${isActive ? 'style="background:rgba(16,185,129,0.1); border-radius:6px; padding: 4px 6px;"' : ''}>
+          <span class="detail-label" ${activeStyle}>${k}</span>
+          <span class="detail-value" style="color:var(--text-primary);">${val}</span>
+        </div>
+      `;
+    });
+  }
+  
+  if (isLocked) {
+    html += `
+      <button class="btn-action" style="margin-top:15px; width: 100%; padding: 8px 12px; font-size:0.8rem; background:rgba(255,255,255,0.05); border: 1px solid var(--panel-border); border-radius: 8px;" onclick="unlockDetails()">
+        Clear Pin Selection
+      </button>
+    `;
+  }
+  
+  container.innerHTML = html;
+}
+
+window.unlockDetails = function() {
+  detailsLocked = false;
+  const container = document.getElementById('subbasin-details-content');
+  if (container) {
+    container.innerHTML = `<div class="no-selection-msg">Hover or click a subbasin on the map to view detailed records and simulated hydrologic averages.</div>`;
+  }
+};
+
